@@ -1,6 +1,25 @@
 import type { ComputedNode } from '../../types/ir.js';
 import type { TypeScale, TypeStyle, TypographyRoleName } from '../../types/tokens.js';
 import { parseFontWeight, parsePx } from '../normalize/style-normalizer.js';
+import {
+  classifyGenericStack,
+  isGenericFontFamily,
+  resolvePrimaryFontFamily,
+} from './font-family.js';
+
+export { classifyGenericStack, resolvePrimaryFontFamily } from './font-family.js';
+
+function pickDominantFamily(weights: Map<string, number>, fallback?: string): string | undefined {
+  let best: string | undefined = fallback;
+  let bestWeight = fallback ? weights.get(fallback) ?? -1 : -1;
+  for (const [family, weight] of weights) {
+    if (weight > bestWeight) {
+      best = family;
+      bestWeight = weight;
+    }
+  }
+  return best;
+}
 
 interface TypeObservation {
   fontFamily: string;
@@ -26,41 +45,6 @@ const MODULAR_RATIOS: Array<{ name: string; ratio: number }> = [
   { name: 'Golden Ratio', ratio: 1.618 },
 ];
 
-function cleanFontFamily(raw: string): string {
-  const first = raw.split(',')[0]?.trim().replace(/['"]/g, '') || 'sans-serif';
-  return first;
-}
-
-function classifyGenericStack(rawFamily: string): { key: 'sans' | 'serif' | 'mono'; stack: string } {
-  const lower = rawFamily.toLowerCase();
-  if (
-    lower.includes('mono') ||
-    lower.includes('code') ||
-    lower.includes('courier') ||
-    lower.includes('consolas') ||
-    lower.includes('menlo')
-  ) {
-    return {
-      key: 'mono',
-      stack: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    };
-  }
-  if (
-    lower.includes('serif') &&
-    !lower.includes('sans-serif') &&
-    !lower.includes('sans')
-  ) {
-    return {
-      key: 'serif',
-      stack: 'Georgia, Cambria, "Times New Roman", Times, serif',
-    };
-  }
-  return {
-    key: 'sans',
-    stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  };
-}
-
 function collectTypeObservations(node: ComputedNode, out: TypeObservation[]): void {
   if (!node.isVisible) return;
 
@@ -70,7 +54,7 @@ function collectTypeObservations(node: ComputedNode, out: TypeObservation[]): vo
     const lineHeightPx = ns?.lineHeightPx ?? Math.round(fontSizePx * 1.45 * 100) / 100;
     const fontWeight = ns?.fontWeightNum ?? parseFontWeight(node.styles.fontWeight);
     const letterSpacingPx = ns?.letterSpacingPx ?? parsePx(node.styles.letterSpacing, 0);
-    const fam = cleanFontFamily(node.styles.fontFamily);
+    const fam = resolvePrimaryFontFamily(node.styles.fontFamily);
     const stackInfo = classifyGenericStack(node.styles.fontFamily);
 
     out.push({
@@ -106,10 +90,16 @@ export function extractTypeScale(roots: ComputedNode[]): TypeScale {
   let sansStack = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   let serifStack: string | undefined;
   let monoStack: string | undefined;
+  const resolvedWeights: Record<'sans' | 'serif' | 'mono', Map<string, number>> = {
+    sans: new Map(),
+    serif: new Map(),
+    mono: new Map(),
+  };
 
   // Cluster by (rounded fontSizePx, rounded fontWeight bucket, isMono)
   interface ClusterAcc {
     fontFamily: string;
+    familyWeights: Map<string, number>;
     genericStack: string;
     isMono: boolean;
     fontSizePx: number;
@@ -126,11 +116,17 @@ export function extractTypeScale(roots: ComputedNode[]): TypeScale {
   const map = new Map<string, ClusterAcc>();
 
   for (const o of obs) {
-    detectedOriginals.add(o.fontFamily);
+    if (!isGenericFontFamily(o.fontFamily)) {
+      detectedOriginals.add(o.fontFamily);
+    }
     const stackInfo = classifyGenericStack(o.fontFamily);
     if (stackInfo.key === 'sans') sansStack = stackInfo.stack;
     if (stackInfo.key === 'serif') serifStack = stackInfo.stack;
     if (stackInfo.key === 'mono') monoStack = stackInfo.stack;
+    if (!isGenericFontFamily(o.fontFamily)) {
+      const bucket = resolvedWeights[stackInfo.key];
+      bucket.set(o.fontFamily, (bucket.get(o.fontFamily) || 0) + o.charWeight);
+    }
 
     const sizeBucket = Math.round(o.fontSizePx * 2) / 2;
     const weightBucket = Math.round(o.fontWeight / 100) * 100;
@@ -141,11 +137,14 @@ export function extractTypeScale(roots: ComputedNode[]): TypeScale {
       existing.usageCount += 1;
       existing.charWeight += o.charWeight;
       existing.lineHeightWeightedSum += o.lineHeightPx * o.charWeight;
+      existing.familyWeights.set(o.fontFamily, (existing.familyWeights.get(o.fontFamily) || 0) + o.charWeight);
+      existing.fontFamily = pickDominantFamily(existing.familyWeights, existing.fontFamily) ?? existing.fontFamily;
       if (o.isHeadingTag) existing.headingVotes += 1;
       if (o.isCodeOrLabel) existing.labelVotes += 1;
     } else {
       map.set(key, {
         fontFamily: o.fontFamily,
+        familyWeights: new Map([[o.fontFamily, o.charWeight]]),
         genericStack: stackInfo.stack,
         isMono: o.isMono,
         fontSizePx: sizeBucket,
@@ -314,6 +313,11 @@ export function extractTypeScale(roots: ComputedNode[]): TypeScale {
       serif: serifStack,
       mono: monoStack,
       detectedOriginals: Array.from(detectedOriginals),
+      resolved: {
+        sans: pickDominantFamily(resolvedWeights.sans),
+        serif: pickDominantFamily(resolvedWeights.serif),
+        mono: pickDominantFamily(resolvedWeights.mono),
+      },
     },
     styles,
     byRole,

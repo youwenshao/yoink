@@ -22,6 +22,12 @@ function makeFixturePngBuffer(): Buffer {
 }
 
 const SHARED_CSS = `
+  @font-face {
+    font-family: 'YoinkFixture Display';
+    src: local('Arial');
+    font-weight: 800;
+    font-style: normal;
+  }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -363,7 +369,7 @@ function renderHomePage(): string {
   <section class="hero-section hero">
     <div class="container hero-inner">
       <span id="waapi-pulse-badge" class="hero-badge badge">Release 4.2 Telemetry Engine</span>
-      <h1 class="hero-h1">Observability infrastructure engineered for high-frequency workloads</h1>
+      <h1 class="hero-h1" style="font-family:'YoinkFixture Display', Fraunces, Georgia, serif;">Observability infrastructure engineered for high-frequency workloads</h1>
       <p class="hero-sub">Inspect live execution graphs, trace cross-region queues, and replay deterministic snapshots from one unified studio.</p>
       <div style="display:flex;gap:16px;align-items:center;">
         <a class="btn-primary" href="/pricing">Start Free Trial</a>
@@ -405,7 +411,11 @@ function renderHomePage(): string {
 
   ${renderFooter()}
 
+  <script src="/assets/gsap.min.js"></script>
   <script>
+    window.gsap = window.gsap || { version: '3.12.5' };
+    window.Lenis = window.Lenis || function Lenis() {};
+
     // 1. Web Animations API active animation
     const badge = document.getElementById('waapi-pulse-badge');
     if (badge && badge.animate) {
@@ -562,6 +572,12 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     if (reqUrl.pathname === '/assets/hero-diagram.png') {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': pngBuffer.length });
       res.end(pngBuffer);
+      return;
+    }
+    if (reqUrl.pathname === '/assets/gsap.min.js') {
+      const body = 'window.gsap = window.gsap || { version: "3.12.5" };';
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end(body);
       return;
     }
     if (reqUrl.pathname === '/pricing') {

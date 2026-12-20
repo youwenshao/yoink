@@ -2,12 +2,14 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runYoinkPipeline } from '../../src/pipeline/orchestrator.js';
 import { startFixtureServer, type FixtureServer } from '../fixtures/fixture-server.js';
 
 const execFileAsync = promisify(execFile);
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('yoink end-to-end multi-page pipeline + CLI stages', () => {
   let server: FixtureServer;
@@ -55,7 +57,7 @@ describe('yoink end-to-end multi-page pipeline + CLI stages', () => {
     // 4. Emitted React + Tailwind skeleton compiles cleanly with tsc --noEmit
     const skeletonDir = result.paths.skeletonDir;
     const nodeModulesLink = path.join(skeletonDir, 'node_modules');
-    await fs.symlink(path.resolve('/Users/youwen/Projects/yoink/node_modules'), nodeModulesLink);
+    await fs.symlink(path.resolve(repoRoot, 'node_modules'), nodeModulesLink);
     const skeletonTsconfig = {
       compilerOptions: {
         target: 'ES2022',
@@ -73,7 +75,7 @@ describe('yoink end-to-end multi-page pipeline + CLI stages', () => {
       JSON.stringify(skeletonTsconfig, null, 2),
       'utf8',
     );
-    const tscBin = path.resolve('/Users/youwen/Projects/yoink/node_modules/.bin/tsc');
+    const tscBin = path.resolve(repoRoot, 'node_modules/.bin/tsc');
     const tscCheck = await execFileAsync(tscBin, ['--noEmit', '-p', path.join(skeletonDir, 'tsconfig.json')]);
     expect(tscCheck.stderr).toBe('');
 
@@ -106,7 +108,7 @@ describe('yoink end-to-end multi-page pipeline + CLI stages', () => {
   it('executes each pipeline stage independently via CLI subcommands', async () => {
     const cliDir = path.join(tmpRoot, 'cli-stages');
     await fs.mkdir(cliDir, { recursive: true });
-    const cliBin = path.resolve('/Users/youwen/Projects/yoink/dist/cli.js');
+    const cliBin = path.resolve(repoRoot, 'dist/cli.js');
 
     const capFile = path.join(cliDir, 'capture.json');
     const normFile = path.join(cliDir, 'normalized.json');

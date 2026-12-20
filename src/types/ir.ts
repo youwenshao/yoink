@@ -273,6 +273,13 @@ export interface LoadedFontInfo {
   url?: string;
 }
 
+export interface CapturedFontFace {
+  family: string;
+  weight?: string;
+  style?: string;
+  urls: string[];
+}
+
 export interface CaptureDiagnostics {
   stabilized: boolean;
   stabilizeWaitMs: number;
@@ -295,6 +302,10 @@ export interface BreakpointCapture {
   canvases: CanvasCapture[];
   stateDeltas: StateDelta[];
   fonts: LoadedFontInfo[];
+  scriptUrls?: string[];
+  stylesheetHrefs?: string[];
+  runtimeGlobals?: string[];
+  fontFaces?: CapturedFontFace[];
   diagnostics: CaptureDiagnostics;
 }
 

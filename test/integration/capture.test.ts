@@ -60,5 +60,10 @@ describe('capture stage integration (headless Chrome + CDP)', () => {
     }
     expect(nonZeroAlphaPixels).toBeGreaterThan(100);
     expect(maxColorChannel).toBeGreaterThan(50);
+
+    // 6. Loaded fonts, script URLs, and runtime library globals
+    expect(desktop.fonts.some((f) => f.family === 'YoinkFixture Display')).toBe(true);
+    expect(desktop.scriptUrls?.some((src) => src.includes('/assets/gsap.min.js'))).toBe(true);
+    expect(desktop.runtimeGlobals).toEqual(expect.arrayContaining(['gsap', 'Lenis']));
   });
 });
