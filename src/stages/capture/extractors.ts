@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import type {
   CapturedAnimation,
+  CapturedFontFace,
   CanvasCapture,
   ComputedNode,
   LoadedFontInfo,
@@ -15,6 +16,10 @@ export interface DOMExtractionResult {
   animations: CapturedAnimation[];
   canvases: CanvasCapture[];
   fonts: LoadedFontInfo[];
+  scriptUrls: string[];
+  stylesheetHrefs: string[];
+  runtimeGlobals: string[];
+  fontFaces: CapturedFontFace[];
   discoveredLinks: string[];
   title: string;
 }
@@ -429,15 +434,103 @@ export async function extractLiveSceneGraph(page: Page): Promise<DOMExtractionRe
       }
     }
 
+    const stylesheetHrefs: string[] = [];
+    for (const link of Array.from(document.querySelectorAll('link[href]'))) {
+      const rel = (link.getAttribute('rel') || '').toLowerCase();
+      const href = (link as HTMLLinkElement).href;
+      if (!href) continue;
+      if (rel.includes('stylesheet') || rel.includes('preload') || /fonts\.(googleapis|gstatic)\.com|typekit\.net|fontshare\.com/i.test(href)) {
+        if (!stylesheetHrefs.includes(href)) stylesheetHrefs.push(href);
+      }
+    }
+
+    const scriptUrls: string[] = [];
+    for (const script of Array.from(document.scripts)) {
+      if (script.src && !scriptUrls.includes(script.src)) scriptUrls.push(script.src);
+    }
+
+    const fontFaces: CapturedFontFace[] = [];
+    const pushFontFace = (family: string, urls: string[], weight?: string, style?: string) => {
+      const cleanFamily = family.replace(/['"]/g, '').trim();
+      if (!cleanFamily) return;
+      fontFaces.push({ family: cleanFamily, urls, weight, style });
+    };
+
+    for (const sheet of Array.from(document.styleSheets)) {
+      let rules: CSSRuleList | undefined;
+      try {
+        rules = sheet.cssRules;
+      } catch {
+        continue;
+      }
+      if (!rules) continue;
+      for (const rule of Array.from(rules)) {
+        if (!(rule instanceof CSSFontFaceRule)) continue;
+        const family = rule.style.getPropertyValue('font-family') || '';
+        const src = rule.style.getPropertyValue('src') || '';
+        const urls = Array.from(src.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi)).map((m) => m[1]);
+        pushFontFace(
+          family,
+          urls,
+          rule.style.getPropertyValue('font-weight') || undefined,
+          rule.style.getPropertyValue('font-style') || undefined,
+        );
+      }
+    }
+
+    const RUNTIME_GLOBAL_KEYS = [
+      'gsap',
+      'ScrollTrigger',
+      'Lenis',
+      'LocomotiveScroll',
+      'Motion',
+      'framerMotion',
+      'THREE',
+      'lottie',
+      'bodymovin',
+      'Rive',
+      'PIXI',
+      'Matter',
+      'anime',
+      'Splitting',
+      'ScrollMagic',
+      'AOS',
+      'Swiper',
+      'barba',
+      '__NEXT_DATA__',
+      '__NUXT__',
+    ];
+    const runtimeGlobals: string[] = [];
+    const win = window as unknown as Record<string, unknown>;
+    for (const key of RUNTIME_GLOBAL_KEYS) {
+      if (typeof win[key] !== 'undefined') runtimeGlobals.push(key);
+    }
+    if (document.querySelector('canvas') && (win.THREE || win.__REACT_THREE_FIBER__ || document.querySelector('[data-r3f], canvas[data-engine*="three" i]'))) {
+      if (!runtimeGlobals.includes('WebGL')) runtimeGlobals.push('WebGL');
+    }
+    if (document.querySelector('canvas')) {
+      const canvas = document.querySelector('canvas');
+      try {
+        if (canvas && (canvas.getContext('webgl2') || canvas.getContext('webgl'))) {
+          if (!runtimeGlobals.includes('WebGL')) runtimeGlobals.push('WebGL');
+        }
+      } catch {
+        // ignore tainted canvas probes
+      }
+    }
+
     // Extract loaded fonts
     const fonts: LoadedFontInfo[] = [];
     if (document.fonts) {
       for (const f of Array.from(document.fonts)) {
+        const family = f.family.replace(/['"]/g, '');
+        const face = fontFaces.find((ff) => ff.family.toLowerCase() === family.toLowerCase());
         fonts.push({
-          family: f.family.replace(/['"]/g, ''),
+          family,
           weight: String(f.weight),
           style: String(f.style),
           status: f.status,
+          url: face?.urls[0],
         });
       }
     }
@@ -467,6 +560,10 @@ export async function extractLiveSceneGraph(page: Page): Promise<DOMExtractionRe
       animations,
       canvases,
       fonts,
+      scriptUrls,
+      stylesheetHrefs,
+      runtimeGlobals,
+      fontFaces,
       discoveredLinks,
       title: document.title || '',
     };

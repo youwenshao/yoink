@@ -15,6 +15,9 @@ import {
   writeVerificationArtifacts,
 } from './pipeline/io.js';
 import { runYoinkPipeline } from './pipeline/orchestrator.js';
+import { runDesktopSlimDistill } from './pipeline/desktop-slim.js';
+import { runLiftSection } from './pipeline/lift-section.js';
+import { writeSlimWunderkammerArtifacts } from './pipeline/slim.js';
 import fs from 'node:fs/promises';
 
 const program = new Command();
@@ -35,7 +38,38 @@ program
   .option('--max-iterations <n>', 'Maximum differential verification iterations', '4')
   .option('--chrome <path>', 'Path to Chrome/Chromium executable')
   .option('--save-ir', 'Persist intermediate capture/normalized/distilled JSON files', false)
+  .option('--desktop-only', 'Capture and distill the desktop 1440x900 breakpoint only', false)
+  .option('--slim-wunderkammer', 'Emit the 5 slim wunderkammer files (implies --desktop-only, skips lift/verify)', false)
+  .option('--tech-tags <tags>', 'Comma-separated external technology tags to pass through libraries.json')
+  .option('--ir-dir <dir>', 'Directory for raw IR files when using slim/desktop-only modes')
   .action(async (url: string, opts) => {
+    const slim = Boolean(opts.slimWunderkammer);
+    const desktopOnly = Boolean(opts.desktopOnly) || slim;
+    if (slim) {
+      const res = await runDesktopSlimDistill(url, {
+        outDir: opts.out,
+        executablePath: opts.chrome,
+        saveIntermediates: Boolean(opts.saveIr),
+        irDir: opts.irDir,
+        technologyTags: parseTechTags(opts.techTags),
+      });
+      console.log(
+        JSON.stringify(
+          {
+            mode: 'slim-wunderkammer',
+            desktopOnly: true,
+            files: res.files,
+            bands: res.distilled.blueprint.bands.length,
+            components: res.distilled.inventory.components.length,
+            outDir: res.outDir,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+
     const res = await runYoinkPipeline(url, {
       outDir: opts.out,
       maxPages: parseInt(opts.maxPages, 10),
@@ -44,6 +78,7 @@ program
       maxIterations: parseInt(opts.maxIterations, 10),
       executablePath: opts.chrome,
       saveIntermediates: Boolean(opts.saveIr),
+      breakpoints: desktopOnly ? DEFAULT_BREAKPOINTS.filter((bp) => bp.name === 'desktop') : undefined,
     });
 
     console.log(
@@ -76,10 +111,11 @@ program
   .option('-o, --out <file>', 'Output capture JSON file', './capture.json')
   .option('-p, --max-pages <n>', 'Maximum pages to crawl', '3')
   .option('--chrome <path>', 'Path to Chrome/Chromium executable')
+  .option('--desktop-only', 'Capture only the desktop 1440x900 breakpoint', false)
   .action(async (url: string, opts) => {
     const siteCapture = await crawlSite(url, {
       maxPages: parseInt(opts.maxPages, 10),
-      breakpoints: DEFAULT_BREAKPOINTS,
+      breakpoints: opts.desktopOnly ? DEFAULT_BREAKPOINTS.filter((bp) => bp.name === 'desktop') : DEFAULT_BREAKPOINTS,
       executablePath: opts.chrome,
     });
     await writeJson(path.resolve(opts.out), siteCapture);
@@ -102,10 +138,47 @@ program
   .command('distill')
   .description('Stage 3: Distill design tokens, multimodal blueprint, and isomorphic component inventory')
   .argument('<normalizedJson>', 'Input normalized.json file')
-  .option('-o, --out <file>', 'Output distilled JSON file', './distilled.json')
+  .option('-o, --out <file>', 'Output distilled JSON file or slim output directory', './distilled.json')
+  .option('--slim-wunderkammer', 'Write tokens.json, components.json, blueprint.json, desktop.png, and meta.json', false)
+  .option('--desktop-only', 'Require a desktop breakpoint in the normalized capture', false)
+  .option('--tech-tags <tags>', 'Comma-separated external technology tags to pass through libraries.json')
+  .option('--save-ir', 'Persist distilled.json under .yoink-ir when writing slim output', false)
+  .option('--ir-dir <dir>', 'Directory for raw IR files when using --slim-wunderkammer')
   .action(async (normalizedJson: string, opts) => {
     const normalized = await readJson<NormalizedSiteCapture>(path.resolve(normalizedJson));
+    if (opts.desktopOnly || opts.slimWunderkammer) {
+      for (const page of normalized.pages ?? []) {
+        if (!page.breakpoints.desktop) {
+          throw new Error('desktop-only distill requires a desktop breakpoint in normalized capture');
+        }
+      }
+    }
     const distilled = distillSite(normalized);
+    if (opts.slimWunderkammer) {
+      const outDir = path.resolve(opts.out === './distilled.json' ? './yoink-out' : opts.out);
+      const written = await writeSlimWunderkammerArtifacts(outDir, distilled, normalized, {
+        technologyTags: parseTechTags(opts.techTags),
+      });
+      if (opts.saveIr) {
+        const irDir = path.resolve(opts.irDir ?? path.join(outDir, '.yoink-ir'));
+        await writeJson(path.join(irDir, 'normalized.json'), normalized);
+        await writeJson(path.join(irDir, 'distilled.json'), distilled);
+      }
+      console.log(
+        JSON.stringify(
+          {
+            mode: 'slim-wunderkammer',
+            files: written.files,
+            components: distilled.inventory.components.length,
+            bands: distilled.blueprint.bands.length,
+            outDir,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     await writeJson(path.resolve(opts.out), distilled);
     console.log(
       `Distilled ${distilled.inventory.components.length} components, ${distilled.blueprint.bands.length} bands -> ${path.resolve(opts.out)}`,
@@ -164,7 +237,42 @@ program
     );
   });
 
+program
+  .command('lift-section')
+  .description('Desktop-only structural lift of selected page bands into neutralized TSX, JSON metadata, and cropped WebP')
+  .argument('<target>', 'Target URL or local capture/normalized directory')
+  .option('-o, --out <dir>', 'Output directory', './yoink-out')
+  .option('--bands <selectors>', 'Comma-separated band IDs or roles (hero, nav, footer, all)', 'hero')
+  .option('--chrome <path>', 'Path to Chrome/Chromium executable')
+  .option('--tech-tags <tags>', 'Comma-separated external technology tags (e.g. Awwwards metadata)')
+  .option('--slim-wunderkammer', 'Also emit the 5 slim wunderkammer files', false)
+  .option('--save-ir', 'Persist capture/normalized/distilled JSON under .yoink-ir', false)
+  .option('--ir-dir <dir>', 'Directory for raw IR files')
+  .action(async (target: string, opts) => {
+    const result = await runLiftSection(target, {
+      outDir: opts.out,
+      bands: String(opts.bands)
+        .split(',')
+        .map((s: string) => s.trim())
+        .filter(Boolean),
+      executablePath: opts.chrome,
+      technologyTags: parseTechTags(opts.techTags),
+      saveIntermediates: Boolean(opts.saveIr),
+      slimWunderkammer: Boolean(opts.slimWunderkammer),
+      irDir: opts.irDir,
+    });
+    console.log(JSON.stringify(result, null, 2));
+  });
+
 program.parseAsync(process.argv).catch((err) => {
   console.error(err);
   process.exitCode = 1;
 });
+
+function parseTechTags(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}

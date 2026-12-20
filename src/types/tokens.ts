@@ -86,6 +86,11 @@ export interface TypeScale {
     serif?: string;
     mono?: string;
     detectedOriginals: string[];
+    resolved?: {
+      sans?: string;
+      serif?: string;
+      mono?: string;
+    };
   };
   styles: TypeStyle[];
   byRole: Partial<Record<TypographyRoleName, TypeStyle>>;

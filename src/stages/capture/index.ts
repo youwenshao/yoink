@@ -153,6 +153,10 @@ async function captureSingleBreakpoint(
       canvases: extracted.canvases,
       stateDeltas,
       fonts: extracted.fonts,
+      scriptUrls: extracted.scriptUrls,
+      stylesheetHrefs: extracted.stylesheetHrefs,
+      runtimeGlobals: extracted.runtimeGlobals,
+      fontFaces: extracted.fontFaces,
       diagnostics: {
         stabilized: initStabilize.stabilized && finalStabilize.stabilized,
         stabilizeWaitMs: initStabilize.waitMs + finalStabilize.waitMs,

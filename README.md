@@ -49,6 +49,30 @@ pnpm run build
 # Full end-to-end pipeline
 node dist/cli.js run https://example.com -o ./out
 
+# Desktop-only slim distill for wunderkammer (5 required files + fonts/libraries)
+node dist/cli.js run https://example.com --slim-wunderkammer --desktop-only -o ./out
+node dist/cli.js capture https://example.com --desktop-only -o ./capture.json
+node dist/cli.js distill ./normalized.json --slim-wunderkammer -o ./out
+
+# Lift selected desktop bands into neutralized TSX + metadata + cropped WebP
+node dist/cli.js lift-section https://example.com --bands hero,nav,footer -o ./out
+node dist/cli.js lift-section ./yoink-out --bands all --slim-wunderkammer -o ./out
+
 # Run tests
 pnpm test
+```
+
+## Wunderkammer / JIT section lift (M1)
+
+`yoink lift-section` is desktop-only and skips the SSIM verify loop. For each requested band it writes:
+
+- `sections/<band-id>.tsx` — semantic JSX with per-visible-node Tailwind classes, neutralized placeholder copy, and clean media slots
+- `sections/<band-id>.json` — `band_id`, `role`, `rect`, `column_count`, typography roles, motion tokens, interaction deltas
+- `sections/<band-id>.webp` — cropped desktop screenshot (max height 900px)
+
+`--slim-wunderkammer` writes the five files required by `wunderkammer`'s `validate_repo.py`:
+
+- `tokens.json`, `components.json`, `blueprint.json`, `desktop.png`, `meta.json`
+
+Optional companions: `fonts.json` (real `document.fonts` families + source, no font bytes), `libraries.json` (GSAP, Lenis, Three.js, etc.), and `sections/`. Raw IR stays in `.yoink-ir/` when `--save-ir` is set.
 ```
